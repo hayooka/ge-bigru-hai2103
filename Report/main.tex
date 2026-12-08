@@ -187,7 +187,7 @@ Figure~\ref{fig:pipeline} gives an overview of the method. The subsections below
 \begin{figure}[ht]
 \centering
 \includegraphics[width=0.55\columnwidth]{fig_pipeline.png}
-\caption{Overview of the proposed sensor-based anomaly detection pipeline.}
+\caption{End-to-end detection pipeline, from the raw files to evaluation. The model step (``Graph + (Bi-)GRU'') is shown in detail in Figure~\ref{fig:arch_rep}.}
 \label{fig:pipeline}
 \end{figure}
 
@@ -293,7 +293,7 @@ Params & Bi-GRU / Bi-GRU+GNN / GRU+GNN\newline 486{,}879 / 488{,}400 / 185{,}000
 \begin{figure}[t]
 \centering
 \includegraphics[width=0.85\columnwidth]{fig_arch_rep.pdf}
-\caption{Architecture of the replicated models. The graph layer is used only by the GNN models; the Bi-GRU without a graph feeds the input window directly to the GRU (dashed path). GRU+GNN uses one direction and a Linear $100\to79$ output.}
+\caption{Inside the model step of Figure~\ref{fig:pipeline}: architecture of the replicated models. The graph layer is used only by the GNN models; the Bi-GRU without a graph feeds the input window directly to the GRU (dashed path). GRU+GNN uses one direction and a Linear $100\to79$ output.}
 \label{fig:arch_rep}
 \end{figure}
 
