@@ -1,0 +1,21 @@
+\usepackage{tikz,amsmath}
+\usetikzlibrary{positioning,arrows.meta,fit,calc,backgrounds}
+\hyphenpenalty=10000 \exhyphenpenalty=10000
+\definecolor{cIn}{RGB}{236,236,236}
+\definecolor{cGr}{RGB}{252,222,190}
+\definecolor{cRn}{RGB}{199,222,247}
+\definecolor{cCt}{RGB}{190,235,228}
+\definecolor{cSc}{RGB}{255,246,200}
+\tikzset{
+  font=\scriptsize,
+  box/.style={draw=black!70, rounded corners=2pt, align=center, inner sep=2.5pt, minimum height=0.62cm, text width=4.3cm},
+  din/.style={box,fill=cIn},
+  gr/.style={box,fill=cGr},
+  rn/.style={box,fill=cRn},
+  ct/.style={box,fill=cCt},
+  sc/.style={box,fill=cSc},
+  arr/.style={-{Stealth[length=3.5pt]}, line width=0.5pt, draw=black!75},
+  dim/.style={font=\tiny, text=black!65, inner sep=1pt},
+  panel/.style={draw=black!45, dashed, rounded corners=3pt, inner sep=5pt},
+  plab/.style={font=\scriptsize\bfseries, anchor=south west, inner sep=1pt}
+}

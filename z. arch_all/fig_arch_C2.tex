@@ -1,0 +1,24 @@
+\documentclass[border=3pt]{standalone}
+\input{style}
+\begin{document}
+\begin{tikzpicture}[node distance=0.36cm, box/.append style={text width=3.95cm}]
+\node[din, text width=8.3cm, anchor=north west] (x) at (0,0) {Input window $X$: 39 s $\times$ 79 channels};
+
+
+\node[ct, anchor=north west] (i1) at (0,-1.4) {\textbf{Stage 1}: 4 loops, 70 epochs\\PC, LC, FC, TC; input $[\mathrm{SP},\mathrm{PV}]$, 39 s $\times$ 2};
+\node[ct, below=of i1] (e1) {GRU encoder\\2 layers, 64 units, dropout 0.1};
+\node[ct, below=of e1] (d1) {GRU decoder, same size\\fed with last $[\mathrm{SP},\mathrm{PV}]$\\Linear $64\to1$};
+\node[ct, below=of d1] (c1) {4 commands\\(second 40)};
+\draw[arr] (i1)--(e1); \draw[arr] (e1)--(d1); \draw[arr] (d1)--(c1);
+\node[rn, anchor=north west] (i2) at (4.35,-1.4) {\textbf{Stage 2}: plant\\75 non-PV channels, 39 s $\times$ 75};
+\node[rn, below=of i2] (e2) {GRU encoder\\2 layers, 256 units, dropout 0.1};
+\node[rn, below=of e2] (d2) {GRU decoder $2{\times}256$\\input: 4 cmds + 4 last PVs\\Linear $256\to128$, ReLU\\Linear $128\to79$};
+\draw[arr] (c1.east) -| node[dim,pos=0.25,above]{cmds} ([xshift=-1.3cm]d2.south); \draw[arr] (i2)--(e2); \draw[arr] (e2)--(d2);
+\draw[arr] (x.south -| i1.north) -- (i1.north);
+\draw[arr] (x.south -| i2.north) -- (i2.north);
+
+\node[din, text width=8.3cm, below=0.7cm of c1.south west, anchor=north west] (o) {Prediction $\hat y$, 79 channels\\(4 commands overwrite the plant output)};
+\draw[arr] (d2.south) -- (d2.south |- o.north);
+\node[sc, text width=8.3cm, below=of o] (t) {Stage 2 training: scheduled sampling, share of predicted commands $0\to1$ over 150 planned epochs; early stopping on a 10\% normal hold-out, patience 15, stopped at epoch 78\\Adam $10^{-3}$, MSE, clip 1.0, batch 512; 1,597,011 parameters};
+\end{tikzpicture}
+\end{document}

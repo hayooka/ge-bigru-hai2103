@@ -1,0 +1,19 @@
+\documentclass[border=3pt]{standalone}
+\input{style}
+\begin{document}
+\begin{tikzpicture}[node distance=0.4cm]
+\node[din] (p) {Trained model (any of the three)\\prediction $\hat y$ and target $y$, 79 channels};
+\node[din, below=of p] (e) {Per-channel error\\$e_i=|\hat y_i-y_i|$, $i=1\dots79$};
+\node[sc, below=of e] (z) {$z$-score each channel\\$z_i=(e_i-\mu_i)/\sigma_i$\\$\mu_i,\sigma_i$ from training errors,\\$\sigma_i$ floored at $10\%$ of median $\sigma$};
+\node[sc, below=of z] (s) {Sort $z_i$ in descending order};
+\node[sc, below=of s, fill=cCt] (k) {\textbf{Mean of the $k$ largest $z_i$}\\$k\in\{1,2,3,5,10,20,40,79\}$\\chosen on validation F1\\(no retraining)};
+\node[din, below=of k] (l) {Low-pass filter\\Butterworth, order 1, $W_n=0.1$};
+\node[din, below=of l] (t) {Threshold\\200 candidates, validation eTaPR-F1};
+\node[din, below=of t] (a) {Alarm per second};
+\draw[arr] (p)--(e); \draw[arr] (e)--(z); \draw[arr] (z)--(s); \draw[arr] (s)--(k); \draw[arr] (k)--(l); \draw[arr] (l)--(t); \draw[arr] (t)--(a);
+\node[box, draw=black!45, dashed, fill=white, text width=2.6cm, right=0.75cm of z, yshift=-0.5cm] (old) {Original score:\\mean of $e_i$\\over all 79 channels};
+\draw[arr, dashed, draw=black!50] (e.east) -- ++(0.35,0) |- (old.north) ;
+\draw[arr, dashed, draw=black!50] (old.south) |- (l.east);
+
+\end{tikzpicture}
+\end{document}

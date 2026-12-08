@@ -1,0 +1,30 @@
+# Large per-channel error arrays (~160 MB each, above GitHub's 100 MB limit)
+*.npz
+
+# Model checkpoints (139 MB in total); publish as a GitHub Release if needed
+*.pt
+
+# Third-party papers (copyrighted, not ours to redistribute)
+0.Refrences/
+
+# Kaggle notebook output images (duplicates of the saved figures)
+__results___files/
+
+# LaTeX build files
+*.aux
+*.bbl
+*.blg
+*.log
+*.out
+*.synctex.gz
+*.fdb_latexmk
+*.fls
+*.toc
+
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+__pycache__/
+.ipynb_checkpoints/

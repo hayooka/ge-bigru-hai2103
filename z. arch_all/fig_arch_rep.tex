@@ -1,0 +1,18 @@
+\documentclass[border=3pt]{standalone}
+\input{style}
+\begin{document}
+\begin{tikzpicture}[node distance=0.42cm]
+\node[din] (x) {Input window $X$\\39 s $\times$ 79 channels};
+\node[gr, below=of x] (g) {Graph layer (GNN models only)\\$\hat A=D^{-1}A$ ($79{\times}79$), $\hat A X^{\top}$\\Linear $39\to39$, no bias};
+\node[rn, below=of g] (r) {Bi-GRU, 3 layers\\100 units per direction\\input 79, bidirectional};
+\node[din, below=of r] (h) {Last time step\\$2\times100=200$ values};
+\node[rn, below=of h] (fc) {Linear $200\to79$};
+\node[din, below=of fc] (add) {$+$ residual (first window step)};
+\node[din, below=of add] (y) {Prediction $\hat y$\\79 channels, second 40};
+\draw[arr] (x)--(g); \draw[arr] (g)--(r); \draw[arr] (r)--(h); \draw[arr] (h)--(fc); \draw[arr] (fc)--(add); \draw[arr] (add)--(y);
+\draw[arr,dashed] (x.east) -- ++(0.35,0) |- (r.east) node[dim,pos=0.25,right,align=left]{no graph:\\Bi-GRU};
+% side training box
+\node[sc, text width=2.7cm, right=0.95cm of fc, yshift=-0.55cm] (t) {Training\\AdamW, $10^{-3}$\\MSE, batch 512\\70 epochs};
+\node[sc, text width=2.7cm, below=0.25cm of t] (v) {Variants\\GRU+GNN: 1 direction,\\Linear $100\to79$\\Bi-GRU: no graph\\Params: Bi-GRU 486,879\\Bi-GRU+GNN 488,400\\GRU+GNN 185,000};
+\end{tikzpicture}
+\end{document}

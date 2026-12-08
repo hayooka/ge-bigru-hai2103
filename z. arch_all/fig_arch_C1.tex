@@ -1,0 +1,21 @@
+\documentclass[border=3pt]{standalone}
+\input{style}
+\begin{document}
+\begin{tikzpicture}[node distance=0.36cm, box/.append style={text width=3.95cm}]
+\node[din, text width=8.3cm, anchor=north west] (x) at (0,0) {Input window $X$: 39 s $\times$ 79 channels};
+\node[ct, anchor=north west] (li) at (0,-1.05) {\textbf{5 loops}: inputs $\to$ commands\\PC: SP, PV, 2 cmds $\to$ 2\\LC: SP, PV, FC cmd, cmd $\to$ 1\\FC: SP, PV, cmd $\to$ 1\\TC: SP, PV, FT02, 2 cmds $\to$ 2\\P3: LH, LL, LIT01, 2 cmds $\to$ 2};
+\node[ct, below=of li] (gc) {One GRU per loop\\2 layers, 32 units\\Linear $32\to n_{\text{out}}$ (change)};
+\node[ct, below=of gc] (cm) {Command = last command\\$+$ predicted change\\8 command channels};
+\node[rn, anchor=north west] (r) at (4.35,-1.05) {\textbf{Plant}\\Bi-GRU 3 layers, 100 units\\per direction, input 79};
+\node[din, below=of r] (h) {Last time step\\200 values};
+\node[rn, below=0.5cm of h] (fc) {Concatenate [200, 8 commands]\\Linear $208\to79$\\$+$ residual (first window step)};
+\draw[arr] (x.south -| li.north) -- (li.north);
+\draw[arr] (x.south -| r.north) -- (r.north);
+\draw[arr] (li)--(gc); \draw[arr] (gc)--(cm); \draw[arr] (r)--(h); \draw[arr] (h)--(fc);
+\draw[arr] (cm.east) -| ([xshift=-1.2cm]fc.south) -- ([xshift=-1.2cm]fc.south);
+\node[din, text width=8.3cm, anchor=north west] (o) at (0,-6.45) {Overwrite the 8 command channels with the controller commands\\Prediction $\hat y$: 79 channels (71 plant, 8 controllers)};
+\draw[arr] (cm.south) -- (cm.south |- o.north);
+\draw[arr] (fc.south) -- (fc.south |- o.north);
+\node[sc, text width=8.3cm, below=of o] (t) {Joint training: AdamW $10^{-3}$, MSE on 79 channels\\batch 512, 70 epochs, 537,791 parameters (controllers 50,280)};
+\end{tikzpicture}
+\end{document}

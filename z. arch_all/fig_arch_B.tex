@@ -1,0 +1,26 @@
+\documentclass[border=3pt]{standalone}
+\input{style}
+\begin{document}
+\begin{tikzpicture}[node distance=0.38cm, box/.append style={text width=3.55cm}]
+% ---- (a) summed
+\node[plab] at (-1.9,0.55) {(a) Summed graph};
+\node[din] (x) at (0,0) {Input $X$\\39 s $\times$ 79};
+\node[gr, below=of x] (g) {Graph layer\\$\hat A^{\Sigma}=D^{-1}A^{\Sigma}$\\$A^{\Sigma}=A+|C|\,\mathbb 1[|C|\ge0.7]$\\227 edges, 52 channels\\Linear $39\to39$};
+\node[rn, below=of g] (r) {Bi-GRU 3$\times$100};
+\node[rn, below=of r] (fc) {Last step (200)\\Linear $200\to79$};
+\node[din, below=of fc] (y) {$+$ residual\\prediction $\hat y$, 79};
+\draw[arr] (x)--(g); \draw[arr] (g)--(r); \draw[arr] (r)--(fc); \draw[arr] (fc)--(y);
+\node[dim, below=0.05cm of y] {488,400 parameters};
+% ---- (b) difference
+\begin{scope}[xshift=4.35cm]
+\node[plab] at (-1.9,0.55) {(b) Difference input};
+\node[din] (x2) at (0,0) {Input $X$\\39 s $\times$ 79};
+\node[gr, below=of x2] (g2) {Neighbour deviation\\$X-\hat A X$, $\hat A=D^{-1}A$\\no GNN layer, no weights\\concat $[X,\;X-\hat AX]$\\39 s $\times$ 158};
+\node[rn, below=of g2] (r2) {Bi-GRU 3$\times$100\\input 158};
+\node[rn, below=of r2] (fc2) {Last step (200)\\Linear $200\to79$};
+\node[din, below=of fc2] (y2) {$+$ residual\\prediction $\hat y$, 79};
+\draw[arr] (x2)--(g2); \draw[arr] (g2)--(r2); \draw[arr] (r2)--(fc2); \draw[arr] (fc2)--(y2);
+\node[dim, below=0.05cm of y2] {534,279 parameters};
+\end{scope}
+\end{tikzpicture}
+\end{document}

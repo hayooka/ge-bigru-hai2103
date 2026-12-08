@@ -1,0 +1,744 @@
+% =====================================================================
+% DAI 501 Final Report: GE-BiGRU replication and extension
+% IEEE conference template (IEEEtran). Compiles on Overleaf as is.
+%
+% HOW TO USE THIS TEMPLATE
+%  * Lines starting with "% >>" tell you what to write in that place.
+%    Write the prose yourselves (AI-detection limit: 25%).
+%  * \tbd{...} prints a red placeholder in the PDF. Search for "\tbd"
+%    before submitting: none may remain.
+%  * Figures: upload the PNGs from the Kaggle Output into figures/.
+%    Until a file is there, a grey box with its name is shown instead.
+%  * Page limit: 8 to 12 pages including references.
+% =====================================================================
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\usepackage[hidelinks]{hyperref}
+\usepackage{float}
+
+% ---------- helpers ----------
+\newcommand{\tbd}[1]{\textcolor{red}{[#1]}}
+% \fig{file}{width}: includes figures/<file>, or a placeholder box if it is missing
+\newcommand{\fig}[2]{%
+  \IfFileExists{figures/#1}{%
+    \includegraphics[width=#2]{figures/#1}%
+  }{%
+    \IfFileExists{#1}{%
+      \includegraphics[width=#2]{#1}%
+    }{%
+      \fbox{\parbox[c][3.2cm][c]{0.9#2}{\centering\small\color{gray} missing: figures/\detokenize{#1}}}%
+    }%
+  }%
+}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+
+% =====================================================================
+\title{Replicating and Extending GE-BiGRU for Cyberattack Detection\\
+in a Power-Plant Control System}
+
+\author{\IEEEauthorblockN{
+F. AlHayek \textsuperscript{1},
+F. Aldousari\textsuperscript{1}
+}
+\IEEEauthorblockA{\textsuperscript{1}\textit{DAI 501 Mathematical and Scientific Programming} \\
+\textit{Abdullah Al Salem University}\\
+Kuwait \\
+}
+}
+
+\maketitle
+
+% =====================================================================
+Cyber physical attacks on industrial control systems can damage physical processes, and attacks are rare and absent from training data, so detectors must learn normal behaviour alone. We replicate GE-BiGRU, a graph-enhanced bidirectional GRU that predicts the next second of sensor values, on the public HAI 21.03 dataset (79 channels, 45 test attacks) and score it with eTaPR. Our Bi-GRU baseline matches the paper (F1 0.914 against 0.892), but our graph models fall short (0.873 against 0.924 and 0.912). We then test three changes. A top-$k$ $z$-score replaces the mean error over channels and, over three seeds, lifts Bi-GRU+GNN from F1 0.873 to 0.904, but it does not help the Bi-GRU. A plant graph summed with strong sensor correlations reaches 0.908, and models built from control-loop signals reach 0.906. Each change beats the plant graph on every seed, recovering the F1 it loses, but none goes beyond the Bi-GRU without a graph (0.914): those differences are within seed noise.
+
+\begin{IEEEkeywords}
+anomaly detection, industrial control systems, graph neural networks, gated recurrent unit, HAI dataset, eTaPR, reproducibility
+\end{IEEEkeywords}
+
+% =====================================================================
+\section{Introduction}
+
+A power plant is a chain of machines such as valves, turbines, and boilers, each watched by sensors. Controllers use these measurements to run the plant according to targets called setpoints. For example, when the measured water level in a tank falls below its setpoint, the controller opens the inlet valve and water flows in. This loop repeats every second, and each round affects the others. Networks connect the sensors and controllers to the control room, and the whole arrangement is called an industrial control system (ICS), or sometimes a cyber-physical system. Unlike conventional cyberattacks that mainly target information, attacks on ICS can interfere with physical processes and disrupt services such as water and electricity supply, and they are getting more common as these systems are connected to bigger networks \cite{aslam2025aisurvey}. An attacker has three entry points: the setpoint, the actuator (for example, opening a valve that should stay closed), and the sensor readings. Two well-known cases show this. In 2010, Stuxnet in Iran fed operators normal-looking readings while the machines were actually being damaged \cite{falliere2011stuxnet}. In 2015, attackers in Ukraine cut electricity to roughly 225{,}000 customers \cite{lee2016ukraine}.
+
+Detecting such attacks is hard, and we cannot test on a real power plant. The HAI (HIL-based Augmented ICS) testbed \cite{shin2021hai}, built by researchers in Korea, simulates a real power plant. It contains a boiler (P1, 38 channels), a turbine (P2, 22 channels), a water treatment process (P3, 7 channels), and a hardware-in-the-loop simulator (P4, 12 channels), giving 79 channels in total. The data make detection harder still. Attacks are only 2.23\% of the test samples, no attacks appear in the training data, and many stay inside the normal operating limits of each sensor. A classifier cannot be trained on attacks it has never seen, so we use prediction-based anomaly detection instead. A model learns to predict normal behavior, and a large prediction error signals an attack.
+
+The paper we replicate, GE-BiGRU \cite{kwon2026gebigru}, follows this approach. It combines a graph over the sensor channels with a recurrent network that predicts the next sensor values, and it flags the time steps where the prediction error is large. In our replication, the graph did not help with our simplified graph layer. The Bi-GRU alone matched the paper, but adding the graph made the results worse. Also, the anomaly score is the mean error over all channels, so an attack on only a few channels can get lost in the average.
+
+In this report we replicate the two best models of the paper on HAI~21.03 and then test three changes: a different anomaly score, a different graph, and control-loop information. Section~\ref{sec:related_work} covers related work, Section~\ref{sec:method} the methods, and Section~\ref{sec:experiments} the experiments and results. The discussion and conclusion follow in Section~\ref{sec:discussion} and Section~\ref{sec:conclusion}.
+
+The contributions of this report are:
+\begin{itemize}
+  \item A replication of the paper's two best models, Bi-GRU+GNN and GRU+GNN, on the public HAI~21.03 files. The Bi-GRU baseline matches the paper, but the graph models fall short (F1 0.873 against 0.924 and 0.912).
+  \item \textbf{Contribution A:} a top-$k$ $z$-score anomaly score that replaces the mean error over all channels. Over three seeds it raises recall for both graph models and lifts Bi-GRU+GNN from F1 0.873 to 0.904, but it lowers the Bi-GRU from 0.914 to 0.901.
+  \item \textbf{Contribution B:} a summed plant graph that adds correlation links to the paper's binary graph, and a difference input that keeps the raw sensors. Over three seeds the summed graph reaches F1 0.908 and the difference input 0.911, both above the plant graph (0.873) on every seed and level with the no-graph model (0.914).
+  \item \textbf{Contribution C:} control-loop models built from setpoint, process variable and command signals. The best variant reaches F1 0.906 over three seeds, above the plant graph on every seed.
+\end{itemize}
+
+% =====================================================================
+\section{Related Work}
+\label{sec:related_work}
+
+Benchmarks for industrial control system (ICS) anomaly detection are used inconsistently. Kim et al.~\cite{kim2023comparative} compared five unsupervised detectors (InterFusion, RANSynCoder, GDN, LSTM-ED, and USAD) on SWaT and HAI~21.03 under common settings. On HAI, RANSynCoder achieved the highest F1 ($82.9\%$), while GDN reached only $59.7\%$, and every model missed far more attacks than it raised false alarms. Each model's threshold was chosen to maximise F1, so these numbers are optimistic in the same way as the protocol discussed in Section~\ref{sec:results}. We therefore compare trends rather than absolute values.
+
+Most detectors for industrial control systems learn what normal sensor behaviour looks like and flag deviations from it. GE-BiGRU~\cite{kwon2026gebigru}, the paper we replicate, predicts the next sensor values with a bidirectional GRU~\cite{cho2014gru,schuster1997bidirectional} and adds a graph over the sensor channels. GDN~\cite{deng2021gdn} follows a similar idea but learns the sensor graph from data and predicts each sensor from its neighbours. The graph layers in these models build on graph convolution~\cite{kipf2017gcn} and graph attention~\cite{velickovic2018gat}, which let each sensor weight its neighbours differently.
+
+A different line of work puts the plant's physics into the features and keeps the detector simple. Chahine and Noura~\cite{chahine2026features} compute features from the control loops, such as the gap between setpoint and measurement and the mismatch between valve command and valve position, and they score time steps with an Isolation Forest combined with a maximum $z$-score over the features. On HAI~23.05 they also compare graph choices for a GNN and find that a graph taken from the data-flow topology performs close to random. Their max $z$-score component motivates our Contribution~A, their graph comparison motivates Contribution~B, and their use of control-loop signals motivates Contribution~C. Their protocol differs from ours, since they tune the threshold on the evaluation split itself, so we do not compare numbers directly.
+
+Contribution~C keeps the idea of using the control loops but learns them instead of hand-coding them. Chahine and Noura compute tracking error and valve mismatch with fixed formulas, whereas we train a small GRU per loop to imitate the controller, using only normal data, and pass its command to a plant model. The loops themselves come from the HAI technical document~\cite{haitech}, and splitting a model into controllers and a plant follows our earlier work on HAI~23.05. The controller predicts a change added to the last command, which is the incremental form of a PID controller~\cite{astrom1995pid}, and the plant is trained first on true commands and then increasingly on predicted ones with scheduled sampling~\cite{bengio2015scheduled}.
+
+Causal modelling is another way to use the plant's structure. Homaei et al.~\cite{homaei2026causal} argue that a correlation between sensors can be confounded by the operating mode, so a correlation link need not be a physical one. They build a causal graph on SWaT, WADI and HAI with a lagged conditional-independence search that is restricted by physical rules, such as controller outputs acting on actuators and flow acting on level, and they score a time step by how far a variable departs from the value predicted from its causal parents. This bears on Contribution~B, which adds correlation links to the plant graph without a causal check, and on Contribution~C, where the controllers follow a known direction of influence. Their splits and metrics differ from ours, so we do not compare numbers.
+
+Supervised methods form another group. Sindhu et al.~\cite{sindhu2026cybershield} train a denoising autoencoder to produce features, which XGBoost and LightGBM then classify, and they report $97.85\%$ accuracy and $97.76\%$ macro F1 on HAI~21.03 under a chronological 40/20/40 split of the labelled files. Because the classifier is trained on attack labels, these scores are not directly comparable with normal-only detectors such as ours.
+
+Reconstruction-based scores offer a closer alternative. Li et al.~\cite{li2024drcg} argue that distance- and density-based detectors suffer from distance concentration in high-dimensional IIoT data, and they use reconstruction error together with a learned consensus graph to avoid relying on distances. Our Contribution~A (a top-$k$ $z$-score over per-channel reconstruction errors) and Contribution~B (a correlation graph combined with the plant graph) belong to this family. Unlike these works, we test the graph choice and the channel aggregation on one replicated pipeline, against the replicated baseline rather than against published numbers.
+
+How detection is scored matters as much as the model. Point-adjust counts an entire attack as detected if a single time step inside it is flagged, which can make a weak detector look strong, and this overrating has been documented~\cite{hwang2022etapr}. Time-series aware precision and recall~\cite{hwang2019tapr} and its enhanced version~\cite{hwang2022etapr} were designed to account for how much of each attack is actually covered. We report TaR alongside F1 for this reason.
+% =====================================================================
+\section{Dataset and Preprocessing}
+\label{sec:dataset}
+
+\subsection{The HAI 21.03 dataset}
+
+We use the HAI 21.03 dataset~\cite{shin2021hai}, recorded on the HIL-based augmented ICS testbed. The testbed simulates a power plant with four processes: a boiler (P1), a turbine (P2), a water treatment process (P3), and a hardware-in-the-loop simulator (P4). Each row is one second of measurements. Each file has 84 columns: a timestamp, 79 sensor and actuator channels, and four label columns (the overall attack flag and one flag per process). The dataset documentation lists 78 SCADA points, but the column layout gives 79 once the timestamp and label columns are removed, and our files contain these 79 channels. Table~\ref{tab:data} summarises the channels and splits.
+
+The GE-BiGRU paper reports 1{,}267{,}200 training samples, or 352\,h \cite{kwon2026gebigru}. The released training files (train1--3) contain 921{,}603 samples, or 256\,h, a difference of 345{,}597 samples (96\,h). We could not account for this difference from the released files, so we report the training data we used. The full test set (test1--5) matches the paper: 402{,}005 samples, 112\,h, and a 2.23\% attack share. We use test1 for validation and test2--5 (358{,}804 rows, 2.32\% attacks) for testing. Figure~\ref{fig:target} shows how few attack seconds each file contains.
+
+\begin{table}[t]
+\caption{HAI 21.03 as used in this work}
+\label{tab:data}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}p{3.6cm}p{4.6cm}@{}}
+\toprule
+Item & Value \\
+\midrule
+Channels & 79 \\
+\quad continuous / binary / constant & 55 / 2 / 22 \\
+Train (train1--3, normal) & 921{,}603 rows, 256\,h \\
+Validation (first 43{,}201 rows of test1) & 43{,}201 rows, 629 attack rows, 5 attacks \\
+Test (test2--5) & 358{,}804 rows, 45 attacks \\
+Attack share in test2--5 & 2.32\% \\
+Missing / duplicates / time gaps & 0 / 0 / 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\linewidth]{fig_target_distribution.png}
+    \caption{Left: normal and attack seconds per file. Right: attack share per test file.}
+    \label{fig:target}
+\end{figure}
+
+\subsection{Cleaning}
+No values are removed or clipped. The data have no missing values, duplicate timestamps or time gaps, so the cleaning step only checks these conditions. Clipping is not applied because 41 of 79 channels leave their training range somewhere in the test set, and many of these excursions occur during attacks (for example, P1\_LCV01D is outside its training range for 25\% of attack seconds and 0.1\% of normal seconds). Clipping would remove part of the signal the detector needs.
+
+\subsection{Preprocessing pipeline}
+Each channel is min--max scaled with statistics from the training split only, and the same statistics are applied to validation and test. The scaled signal is then smoothed with an exponential moving average, and the smoothed signal is cut into sliding windows of 40 seconds, with 39 inputs and the 40th second as the target. All 79 channels are kept, and no encoding or imputation is needed because all channels are numeric and none is missing. Figure~\ref{fig:dataflow} summarises how the three splits are scaled and windowed.
+
+\begin{equation}
+\tilde{x}_i(t) =
+\frac{x_i(t) - \min_i}{\max_i - \min_i}
+\label{eq:minmax}
+\end{equation}
+
+\begin{equation}
+s_i(t) =
+\frac{
+\sum_{k=0}^{t} (1-\alpha)^k \tilde{x}_i(t-k)
+}{
+\sum_{k=0}^{t} (1-\alpha)^k
+},
+\qquad \alpha = 0.9.
+\label{eq:ema}
+\end{equation}
+
+\subsection{Data splits}
+The split is chronological, with no cross-validation, as in the paper. The training split contains only normal data. The validation split is used only to choose the threshold, and the test split is used once per configuration.
+
+\begin{figure}[t]
+\centering
+\fig{fig_dataflow.png}{\columnwidth}
+\caption{Data flow from the HAI 21.03 files to the three pools. Scaling statistics come from the training split only, and the same transform is applied to the validation and test splits. Window counts are rows minus 39 windows per contiguous file (3 training files, 1 validation file, 4 test files).}
+\label{fig:dataflow}
+\end{figure}
+
+% =====================================================================
+\section{Graph-Enhanced Bidirectional GRU (GE-BiGRU)}
+\label{sec:method}
+Figure~\ref{fig:pipeline} gives an overview of the method. The subsections below describe the prediction model, the graph layer, the recurrent layer, the anomaly score and threshold, and the evaluation metrics.
+
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.55\columnwidth]{fig_pipeline.png}
+\caption{Overview of the proposed sensor-based anomaly detection pipeline.}
+\label{fig:pipeline}
+\end{figure}
+
+
+
+\subsection{Prediction-based detection}
+% >> The model reads 39 s and predicts second 40. Normal behavior is predictable;
+% >> an attack is not.
+
+The main model of the paper \cite{kwon2026gebigru} is a recurrent model, which reads a sequence of data and keeps a memory across the input. The model reads 39 seconds of sensor data and predicts the next second, second 40. Normal behavior is predictable, so the prediction error stays small. An attack is not predictable, so the error becomes large.
+
+The paper compares two recurrent models, the LSTM and the gated recurrent unit (GRU). Each is tested in a unidirectional and a bidirectional form (Tables~4 and 5 of \cite{kwon2026gebigru}). The LSTM keeps its memory with three gates, which makes it a heavy model. The GRU uses two gates and fewer parameters, which makes it a light model. Bidirectional reading lets the model use the 39-second input from past to present and from present to past, and combines the two. In the paper, this helps the LSTM clearly (F1 0.715 to 0.854) and the GNN variants slightly (0.912 to 0.924). The plain GRU, however, scores higher without bidirectional reading (0.905 against 0.892).
+
+\subsection{Graph layer}
+\label{sec:graph}
+% >> Binary plant graph from the P\&ID diagrams: 79 nodes, 33 directed edges + self-loops.
+% >> GNN variant = row-normalised adjacency, Eq.~\eqref{eq:gnn}.
+
+The model reads the sensor data, but the sensors are also connected to each other. The authors therefore add a graph. They build it from the physical documentation of the dataset, covering all four processes (boiler, turbine, water treatment and the simulator), and represent it as a 79 by 79 adjacency matrix $A$. Only 22 channels are linked in this graph, in five clusters (Figure~\ref{fig:clusters}). The matrix is then passed to a graph neural network. The paper tries three variants.
+
+The first is the GNN, which replaces each sensor's value with the average of its own value and those of its connected sensors. The second is the graph convolution network (GCN), which also averages over neighbours but normalises each link by the number of connections, so a sensor with many links contributes differently from one with a single link. The third is the graph attention network (GAT), which learns a weight for each sensor and each of its connected sensors.
+
+Our GNN variant uses the row-normalised adjacency:
+\begin{equation}
+H = \left(D^{-1} A\right) X^{\top} W, \qquad D_{ii} = \textstyle\sum_j A_{ij}
+\label{eq:gnn}
+\end{equation}
+Here $X \in \mathbb{R}^{39\times 79}$ is the 39-second input window, with one column per channel. $X^{\top} \in \mathbb{R}^{79\times 39}$ gives each channel its 39-step history as a feature vector. $A \in \mathbb{R}^{79\times 79}$ is the binary adjacency matrix, with self-loops on the diagonal, and $D$ is its diagonal degree matrix. $D^{-1}A$ averages each channel with its connected channels. $W \in \mathbb{R}^{39\times 39}$ is a learned weight matrix, and $H \in \mathbb{R}^{79\times 39}$ is the graph-processed output, which is transposed back to $39\times 79$ before the GRU.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{fig_sensor_clusters.png}
+\caption{Clusters of physically linked channels in the binary plant graph (5 clusters, 22 channels). The other 57 channels have no link except to themselves. An arrow shows a direct process-flow link between two channels; colours indicate the process.}
+\label{fig:clusters}
+\end{figure}
+
+\subsection{Recurrent layer}
+% >> 3-layer recurrent model, hidden size 100, one-way or bidirectional; the last
+% >> hidden state goes to a linear layer that outputs 79 values, with a residual skip connection.
+
+After the graph layer, each 39-second window is a matrix with one column per sensor. The graph layer replaces each sensor's values with an average over its connected sensors. The output is a matrix with one column per sensor, and each column holds 39 seconds of that sensor. This matrix is passed to a recurrent model that learns the sequence and predicts the next second for each of the 79 sensors \cite{kwon2026gebigru}.
+
+The paper tests the LSTM \cite{hochreiter1997lstm} and the gated recurrent unit (GRU) \cite{cho2014gru}. We run the GRU in a unidirectional form and in a bidirectional form \cite{schuster1997bidirectional}. All combinations use the same settings: three recurrent layers with a hidden size of 100, a residual skip connection, and a linear output layer. Training uses the AdamW optimiser \cite{loshchilov2019adamw} with a learning rate of $1\times10^{-3}$, 70 epochs and a batch size of 512 \cite{kwon2026gebigru}.
+
+\subsection{Anomaly score and threshold}
+\label{sec:score}
+
+The model predicts the next second for every sensor, so the next step is to turn these predictions into alarms. The anomaly score at second $t$ is the mean absolute error between the predicted and the observed values over all $N = 79$ sensors \cite{kwon2026gebigru}:
+\begin{equation}
+\mathrm{AS}(t) = \frac{1}{N}\sum_{i=1}^{N} \left| \hat{x}_i(t) - x_i(t) \right|
+\label{eq:as}
+\end{equation}
+A large score means that the sensors behave differently from what the model expected. The raw score is smoothed with a first-order Butterworth low-pass filter (normalised cutoff 0.1) to suppress short spikes \cite{kwon2026gebigru}.
+
+The alarm threshold is chosen on the validation split, which contains the five validation attacks. We take 200 equally spaced candidate thresholds over the range of the smoothed validation scores. For each candidate, a second is labelled as an attack when its score exceeds the threshold, and we compute eTaPR. We keep the largest candidate within 0.01 of the best validation eTaPR-F1. The chosen threshold is then fixed and applied once to the test split, which contains the 45 attack events. A second whose smoothed score exceeds the threshold raises an alarm.
+
+\subsection{Evaluation metrics}
+\label{sec:metrics}
+
+Point-wise metrics treat every second as an independent case. This is misleading for attacks, because an attack lasts for a period of time rather than a single point. We therefore use time-series-aware precision and recall \cite{hwang2019tapr,hwang2022etapr}, which score whole attack events. TaP and TaR each combine a detection score, which checks whether the alarms match real attacks, with a portion score, which checks how much of each attack the alarms cover \cite{kwon2026gebigru}:
+\begin{align}
+\mathrm{TaP} &= \beta\,\mathrm{TaP}_d + (1-\beta)\,\mathrm{TaP}_p \\
+\mathrm{TaR} &= \beta\,\mathrm{TaR}_d + (1-\beta)\,\mathrm{TaR}_p
+\end{align}
+where $\beta$ sets the balance between the two parts. The F1 score is the harmonic mean of TaP and TaR, which gives one overall rating of the model:
+\begin{equation}
+F_1 = \frac{2\,\mathrm{TaP}\cdot\mathrm{TaR}}{\mathrm{TaP} + \mathrm{TaR}}
+\label{eq:f1}
+\end{equation}
+We also report sensitivity, the fraction of attack seconds that are flagged, and specificity, the fraction of normal seconds that are not flagged. Finally, we report the number of the 45 test attack events that are detected.
+
+% =====================================================================
+\section{Replication}
+\label{sec:replication}
+\label{sec:experiments}
+
+\subsection{Setup}
+% >> Hyperparameters (Table~\ref{tab:hparams}), Kaggle GPU (T4 x2), seeds 0, 1 and 2,
+% >> three runs per model.
+
+We follow the training settings of the paper \cite{kwon2026gebigru} (Section~3.2), listed in Table~\ref{tab:hparams}; Figure~\ref{fig:arch_rep} shows the three models. The authors confirmed in personal correspondence that the paper reports the best of several runs with different seeds. Their repository provides a multi-seed script with seeds 0--4. We therefore trained each model with three seeds (0, 1 and 2), which are a subset of that script's seeds, to see how far a typical run falls from the best one. We report the mean and standard deviation over these seeds rather than the best run. No seed was selected on test results, because that would tune the result on the test data. As a separate check, we ran the authors' released code on the same data. The experiments run on Kaggle with two NVIDIA T4 GPUs. The paper reports its runs on a single RTX 6000 Ada GPU, so training times are not directly comparable.
+
+\begin{table}[t]
+\caption{Training settings}
+\label{tab:hparams}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lp{4.9cm}@{}}
+\toprule
+Setting & Value \\
+\midrule
+Window & 39 inputs $\rightarrow$ 1 target \\
+GRU layers / hidden size & 3 / 100 \\
+Epochs / batch size & 70 / 512 \\
+Optimiser & AdamW \cite{loshchilov2019adamw}, lr $10^{-3}$, weight decay 0.01 (default) \\
+Loss & MSE on the predicted second \\
+Params & Bi-GRU / Bi-GRU+GNN / GRU+GNN\newline 486{,}879 / 488{,}400 / 185{,}000 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\columnwidth]{fig_arch_rep.pdf}
+\caption{Architecture of the replicated models. The graph layer is used only by the GNN models; the Bi-GRU without a graph feeds the input window directly to the GRU (dashed path). GRU+GNN uses one direction and a Linear $100\to79$ output.}
+\label{fig:arch_rep}
+\end{figure}
+
+\subsection{Results}
+\label{sec:results}
+
+Table~\ref{tab:replication} compares our replication results with those reported in the original paper across the 45 test attacks. Our results represent the mean across three random seeds (0, 1, and 2), with the standard deviation reported for F1.
+
+
+\begin{table}[t]
+\caption{Comparison of reported and replicated results on the 45 test attacks. Authors' code: seed 42.}
+\label{tab:replication}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{2.5pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}llccccc@{}}
+\toprule
+Model & Source & TaP & TaR & F1 & Sens. & Det. \\
+\midrule
+\multirow{2}{*}{Bi-GRU} & Paper & 0.933 & 0.854 & 0.892 & 0.720 & -- \\
+ & Ours (3 seeds) & 0.982 & 0.855 & 0.914 $\pm$ 0.012 & 0.691 & 42.0/45 \\
+\midrule
+\multirow{3}{*}{Bi-GRU+GNN} & Paper & 0.940 & 0.909 & 0.924 & 0.752 & 44/45 \\
+ & Ours (3 seeds) & 0.986 & 0.783 & 0.873 $\pm$ 0.004 & 0.617 & 39.0/45 \\
+ & Authors' code & 0.984 & 0.772 & 0.865 & 0.594 & 39/45 \\
+\midrule
+\multirow{2}{*}{GRU+GNN} & Paper & 0.926 & 0.898 & 0.912 & 0.733 & -- \\
+ & Ours (3 seeds) & 0.982 & 0.786 & 0.873 $\pm$ 0.009 & 0.619 & 39.3/45 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+Our Bi-GRU baseline is slightly above the paper's (0.914 $\pm$ 0.012 against 0.892). Our graph models, however, are 0.04 to 0.05 F1 below the paper. The gap is mostly in TaR: we detect 39 of 45 attacks on average, while the paper's best model detects 44. Our TaP is higher (0.986 against 0.940), so our alarms are more precise but cover fewer attacks (Figure~\ref{fig:replication}). The training loss converges in the same way on every seed (Figure~\ref{fig:loss}), so the gap is not a training failure of single runs. The authors' own code gives 0.865, close to our mean, so the gap is unlikely to come from our code alone.
+
+Several causes could explain the gap, and we cannot separate them with our runs. The paper trains on 1{,}267{,}200 samples (352\,h), while the released training files contain 921{,}603 samples (256\,h). The paper reports the best of several runs, while we report means over three seeds, and our seed-to-seed spread is 0.004 to 0.012 F1. Our threshold rule also differs from the paper's Eq.~(7). Our GNN variant applies the row-normalised adjacency to the input before the GRU. The paper's text describes the graph as multiplying the final output layer \cite{kwon2026gebigru}, while its Figure~3 places the attention layer before the GRU, and we did not replicate its GAT variant. The placement may explain part of the gap to the reported graph results.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{fig_replication_bars.png}
+\caption{Paper vs our replication for the two best models. Bars show F1; error bars show the standard deviation over seeds 0, 1 and 2 for our models.}
+\label{fig:replication}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{fig_replication_loss.png}
+\caption{Training loss of the three replicated models over 70 epochs, one line per seed (0, 1 and 2).}
+\label{fig:loss}
+\end{figure}
+
+% ==================================================
+% =========================================================
+\section{Contribution A: Top-$k$ $z$-Score Anomaly Score}
+\label{sec:contribution_a}
+
+\subsection{Idea and Hypothesis}
+
+The anomaly score is originally computed as the mean reconstruction
+error over all 79 channels. However, an attack may affect only a
+small subset of channels, causing the average error to dilute
+significant deviations. Our replication shows a similar pattern,
+with high precision (TaP above 0.97) but relatively low recall
+(TaR between 0.78 and 0.85).
+
+To address this limitation, we standardise the reconstruction
+error of each channel using Eq.~\eqref{eq:z}, and aggregate only
+the $k$ largest standardised errors using Eq.~\eqref{eq:topk}.
+
+\begin{equation}
+z_i(t) =
+\frac{|\hat{x}_i(t)-x_i(t)|-\mu_i}{\sigma_i}
+\label{eq:z}
+\end{equation}
+
+\begin{equation}
+\mathrm{AS}_k(t) =
+\frac{1}{k}\sum_{i\in\mathcal{T}_k(t)}z_i(t),
+\quad
+\mathcal{T}_k(t)=\text{the $k$ largest }z_i(t)
+\label{eq:topk}
+\end{equation}
+
+The case $k=1$ corresponds to the maximum $z$-score,
+as used by Chahine and Noura~\cite{chahine2026features},
+whereas $k=79$ averages the standardised errors across all
+channels. The statistics $\mu_i$ and $\sigma_i$ are estimated
+exclusively from normal training windows to prevent information
+leakage. To avoid instability in near-constant channels,
+$\sigma_i$ is floored at 10\% of the median channel standard
+deviation.
+
+We evaluate $k\in\{1,2,3,5,10,20,40,79\}$, selecting its value
+using the validation split only. The model weights remain
+unchanged; only the anomaly scoring function is modified.
+Because no retraining is needed, we apply the score to all nine
+replication models (three architectures, seeds 0, 1 and 2) and
+choose $k$ separately for each run.
+
+Figure~\ref{fig:arch_a} shows where the new score replaces the
+original one in the detection pipeline.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.75\columnwidth]{fig_arch_A.pdf}
+\caption{Contribution A: the top-$k$ $z$-score replaces the mean
+error over all channels (dashed path). The trained model, the
+filter and the threshold rule are unchanged.}
+\label{fig:arch_a}
+\end{figure}
+
+\textbf{Hypothesis:} The top-$k$ scoring method increases attack
+recall (TaR) and sensitivity compared with the original
+mean-error score, potentially at the cost of some precision (TaP).
+
+\subsection{Results}
+
+For each run, the value of $k$ is selected based on
+validation performance (Fig.~\ref{fig:contribA_k}), and the
+selected configuration is evaluated once on the test set.
+Table~\ref{tab:contribution_a} compares the original mean-error
+score with the proposed top-$k$ $z$-score, averaged over the
+three seeds. The mean-error rows are the replication results of
+Table~\ref{tab:replication}.
+
+\begin{table}[t]
+\centering
+\caption{Contribution A compared with the original mean-error
+score: means over seeds 0, 1 and 2 (F1: mean $\pm$ std).
+$k$ is selected on the validation set for each run; the
+chosen values are listed in seed order.}
+\label{tab:contribution_a}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{llccccc}
+\hline
+Architecture & Score & Sens. & TaP & TaR & F1 & Det. \\
+\hline
+Bi-GRU+GNN & Mean error & 0.617 & 0.986 & 0.783 & 0.873 $\pm$ 0.004 & 39.0/45 \\
+           & Top-$k$ $z$ ($k$=20, 10, 5)  & 0.650 & 0.990 & 0.832 & 0.904 $\pm$ 0.012 & 42.0/45 \\
+\hline
+GRU+GNN    & Mean error & 0.619 & 0.982 & 0.786 & 0.873 $\pm$ 0.009 & 39.3/45 \\
+           & Top-$k$ $z$ ($k$=79, 10, 79) & 0.644 & 0.981 & 0.815 & 0.890 $\pm$ 0.010 & 40.7/45 \\
+\hline
+Bi-GRU     & Mean error & 0.691 & 0.982 & 0.855 & 0.914 $\pm$ 0.012 & 42.0/45 \\
+           & Top-$k$ $z$ ($k$=20, 3, 3)  & 0.727 & 0.948 & 0.859 & 0.901 $\pm$ 0.005 & 41.7/45 \\
+\hline
+\end{tabular}%
+}
+\end{table}
+
+For the two graph models the top-$k$ score helps on every seed.
+Bi-GRU+GNN improves from 0.873 to 0.904 F1 on average
+(per seed $+0.024$, $+0.030$ and $+0.039$) and detects 42.0
+instead of 39.0 attacks; GRU+GNN improves from 0.873 to 0.890
+($+0.035$, $+0.008$, $+0.008$). In both cases recall rises while
+precision stays level. For the Bi-GRU the score does not help:
+F1 falls from 0.914 to 0.901 on average ($-0.032$, $+0.001$,
+$-0.009$), because precision drops (TaP 0.982 to 0.948) while
+recall barely changes. The hypothesis is therefore supported for
+the graph models but not for the model without a graph. Even with
+the top-$k$ score, Bi-GRU+GNN (0.904) stays below the Bi-GRU with
+the original score (0.914). The selected $k$ also varies between
+seeds (from 3 to 79), so no single value is best. The largest gain is on seed~2, where Bi-GRU+GNN
+reaches 0.915 with $k=5$. Figure~\ref{fig:contribA_cm} shows
+where this gain comes from on that seed: more attack seconds are
+flagged, while the number of false alarms stays almost the same.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]
+{fig_contribA_k_sweep_Bi-GRU_GNN.png}
+\caption{Validation and test F1-scores for different values
+of $k$ (Bi-GRU+GNN, seed~2). The selected $k$ is determined
+using validation performance only.}
+\label{fig:contribA_k}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth]
+{fig_contribA_confusion_Bi-GRU_GNN.png}
+\caption{Point-wise confusion matrices before and after
+applying Contribution A (Bi-GRU+GNN, seed~2).}
+\label{fig:contribA_cm}
+\end{figure}
+
+
+
+% =====================================================================
+\section{Contribution B: Summed Plant Graph and Difference Input}
+
+\subsection{Idea and hypothesis}
+The graph layer of Section~\ref{sec:graph} comes from the GE-BiGRU paper \cite{kwon2026gebigru} and uses the binary plant adjacency $A$ (33 directed edges, excluding self-loops, with self-loops on the diagonal). It covers only 22 of the 79 channels. Sensor correlation in the normal training data can suggest links that the P\&ID documentation does not show, so we test two trials that change the graph or the input in different ways. Table~\ref{tab:changes} lists what each trial changes relative to the paper's Bi-GRU+GNN.
+
+\begin{table}[t]
+\centering
+\caption{What changes in each Contribution B trial, relative to the paper's Bi-GRU+GNN.}
+\label{tab:changes}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{p{1.9cm}p{2.2cm}p{2.6cm}p{0.9cm}}
+\toprule
+Trial & Graph & What the GRU receives & Ch. \\
+\midrule
+Summed & $A^{\Sigma}$ replaces $A$ inside the GNN layer & Neighbour average from the GNN layer, as in the paper & 79 \\
+Difference & $\hat{A}$ (row-normalised $A$), no GNN layer & $[X,\; X-\hat{A}X]$, raw input kept & 158 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Summed trial.} The graph layer of Eq.~\eqref{eq:gnn} is unchanged, but $A$ is replaced by
+
+
+\begin{equation}
+\begin{aligned}
+A^{\Sigma}_{ij} &= A_{ij} + |C_{ij}| \cdot
+\mathbb{1}\!\left[|C_{ij}| \ge \tau\right], \quad i \ne j, \\
+&\tau = 0.7, \quad
+C_{ij} = \operatorname{corr}(x_i, x_j).
+\end{aligned}
+\label{eq:summed}
+\end{equation}
+
+
+where $\left|C\right|$ is computed on normal training data only and self-loops keep weight 1. The added correlation pairs raise the graph from 33 to 227 directed edges and from 22 to 52 linked channels (Figure~\ref{fig:b_graphs}). We chose $\tau = 0.7$ without tuning it on test data.
+
+\textbf{Difference trial.} The GNN layer is removed. The Bi-GRU receives
+
+\begin{equation}
+\tilde{X} = \left[\, X \;\; \big(X - \hat{A}X\big) \,\right], \qquad \hat{A} = D^{-1}A
+\label{eq:diff}
+\end{equation}
+
+
+so the raw input is never replaced and each sensor is also given its deviation from its physical neighbours. The input grows from 79 to 158 channels. Figure~\ref{fig:arch_b} shows both architectures.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_arch_B.pdf}
+\caption{Contribution B architectures. (a) Summed graph: the paper's Bi-GRU+GNN with $A^{\Sigma}$ in place of $A$. (b) Difference input: no GNN layer; the Bi-GRU receives the raw input and each channel's deviation from its plant-graph neighbours.}
+\label{fig:arch_b}
+\end{figure}
+
+Hypothesis: $A^{\Sigma}$ performs at least as well as the plant graph, and both beat a random graph with the same number of edges. We test only the first part here. 
+
+\subsection{Setup}
+The summed-graph model is the paper's Bi-GRU+GNN \cite{kwon2026gebigru} with the same layers, training and threshold rule, and 488,400 parameters. Only the adjacency matrix changes. The difference model is a Bi-GRU with the input of Eq.~\eqref{eq:diff} and 534,279 parameters. Both were trained for the same fixed 70 epochs, without early stopping. Training and threshold rules follow the authors' released code \cite{kwon2026code}. Each variant was trained on the replication's three seeds (0, 1 and 2), so every seed of a variant can be paired with the baselines trained on the same seed.
+
+Figure~\ref{fig:b_graphs} shows the correlation, the plant graph, the summed graph, and the row-normalised plant graph used by the difference trial.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{fig_contribB_4paneldiff.png}
+\caption{(a) Correlation matrix $|C|$ computed from normal training data. (b) Plant graph $A$ from the paper (directed links). (c) Summed graph $A^{\Sigma}$ with $\tau = 0.7$. (d) Row-normalised plant graph $\hat{A} = D^{-1}A$ used by the difference model. Sensors are ordered by process (P1--P4), with vertical and horizontal lines marking process boundaries.}
+\label{fig:b_graphs}
+\end{figure}
+
+
+\subsection{Results}\label{sec:b_results}
+Table~\ref{tab:b} compares the two variants with the replication models, as means over seeds 0, 1 and 2.
+\begin{table}[t]
+\centering
+\caption{Contribution B against the replication models (test2--5, eTaPR): means over seeds 0, 1 and 2 (F1: mean $\pm$ std). Thresholds were chosen on validation for each run.}
+\label{tab:b}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lcccccc}
+\toprule
+Model & Val.\ F1 & TaP & TaR & F1 & Sens. & Det. \\
+\midrule
+Bi-GRU, no graph & 0.975 & 0.982 & 0.855 & 0.914 $\pm$ 0.012 & 0.691 & 42.0/45 \\
+GRU+GNN, plant graph $A$ & 0.944 & 0.982 & 0.786 & 0.873 $\pm$ 0.009 & 0.619 & 39.3/45 \\
+Bi-GRU+GNN, plant graph $A$ & 0.950 & 0.986 & 0.783 & 0.873 $\pm$ 0.004 & 0.617 & 39.0/45 \\
+\textbf{Bi-GRU+GNN, summed graph $A^{\Sigma}$} & \textbf{0.953} & \textbf{0.985} & \textbf{0.842} & \textbf{0.908 $\pm$ 0.003} & \textbf{0.694} & \textbf{41.0/45} \\
+\textbf{Bi-GRU+Diff, plant graph $\hat{A}$} & \textbf{0.974} & \textbf{0.972} & \textbf{0.858} & \textbf{0.911 $\pm$ 0.012} & \textbf{0.700} & \textbf{42.0/45} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\paragraph{Summed graph.} $A^{\Sigma}$ improves on the plant graph on every seed ($+0.036$, $+0.033$ and $+0.035$ F1 for seeds 0, 1 and 2), from 0.873 to 0.908 on average. The gain is consistent and about eight times the plant graph's own seed-to-seed spread (0.004). It comes from recall: TaR rises from 0.783 to 0.842 and detections from 39.0 to 41.0 attacks, while precision stays level. Against the model without a graph the summed graph is a tie ($-0.022$, $+0.003$ and $0.000$; mean $-0.006$). It is also the most stable model we trained (std 0.003). Validation F1 does not show the gain (0.953 against 0.950), so the test improvement could not have been predicted from validation alone.
+
+\paragraph{Difference input.} The difference model also beats the plant graph on every seed ($+0.053$, $+0.041$ and $+0.022$), reaching 0.911 on average, and ties the model without a graph ($-0.006$, $+0.011$ and $-0.013$; mean $-0.003$). Its recall (TaR 0.858) is the highest of the Contribution B models, but its spread (0.012) is four times that of the summed graph. Seed~2, on which it scored 0.898, was its weakest seed.
+
+The hypothesis is supported for its first part: both variants beat the plant graph on every seed, but neither beats the model without a graph. Combined with the top-$k$ score of Contribution~A, the summed graph reaches 0.914 $\pm$ 0.010 F1 ($k = 20$ on every seed), level with the Bi-GRU without a graph. The random-graph control has not been run, so we cannot yet say whether the correlation edges themselves matter or only the larger number of edges. Both variants were trained for 70 epochs, and the training loss of the difference model was still falling at the last epoch, so longer training might change these results.
+
+\subsection{Discussion}
+The summed graph recovers most of the gap the paper's graph opens against the no-graph model, but it does not go beyond it. One possible reason is that the graph layer of \cite{kwon2026gebigru} still replaces each channel's input with a neighbour average before the GRU (Eq.~\eqref{eq:gnn}). With 52 channels averaged rather than 22, more of the signal is mixed. The difference model avoids this replacement by keeping the raw input, but it does not close the gap either, which suggests that the neighbour average is not the only limit. A second possible reason is that correlation edges learned from normal data tie channels together in the way they normally move, so a neighbour average can hide an attack that breaks that pattern. Homaei et al.~\cite{homaei2026causal} also warn that correlation can be confounded by the operating mode, so some of our added links may not be physical ones. We have not tested either explanation. Per process, the plant graph covers 15 P1, 2 P2, 5 P3 and no P4 channels, and the summed graph covers 28, 7, 7 and 10 channels. Most of the added channels therefore fall in P1 and P4.
+
+
+\section{Contribution C: Physical Control-Loop Information}
+
+\subsection{Idea and hypothesis}
+The paper encodes plant knowledge as a binary graph taken from the P\&ID \cite{kwon2026gebigru}. The graph says which sensors are connected, but it does not say how the plant is controlled. In HAI 21.03 the testbed is regulated by control loops: a controller reads a setpoint (SP) and a process variable (PV) and writes a command (CV) to an actuator \cite{haitech}. Chahine and Noura \cite{chahine2026features} argue that features built from these loops, such as the tracking error between setpoint and measurement and the mismatch between a valve command and its measured position, matter more for detection than the model architecture. They compute these features by hand and feed them to an Isolation Forest and a GRU. Causal digital-twin work \cite{homaei2026causal} likewise treats the direction from controller outputs to actuators as a physical constraint. We take the same loop signals as Chahine and Noura, but let a small GRU learn each controller instead of fixing the formula, and we use the controller outputs in a prediction model trained on normal data only. The split into per-loop controllers and one plant model follows our earlier work on HAI 23.05. We ask whether physical loop information can replace the graph.
+
+Hypothesis: a model that uses the control loops performs at least as well as the plant-graph model. We compare against the plant graph and the no-graph Bi-GRU on the same seed.
+
+\subsection{Control loops and variants}
+Figures~\ref{fig:c_arch} and~\ref{fig:c_arch2} show the two variants. Five loops are modelled, taken from the HAI technical document \cite{haitech}, which describes the loops of the testbed \cite{shin2021hai}: pressure (B2016, PIT01, commands PCV01D and PCV02D), level (B3004, LIT01, command LCV01D, with feed-forward from FCV03D), flow (B3005, FT03, command FCV03D), temperature (B4022, TIT01, commands FCV01D and FCV02D, with a cascade input from FT02) and the P3 level loop (LH, LL, LIT01, commands LCV01D and LCP01D). The P2 loop (P2\_SCO) is not in HAI 21.03 and is dropped. Table~\ref{tab:c_variants} lists the variants and what changes in each.
+
+\begin{table}[t]
+\centering
+\caption{Contribution C variants. All use the window of 39 steps and the paper's score and threshold rule.}
+\label{tab:c_variants}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{p{0.9cm}p{3.3cm}p{3.8cm}r}
+\toprule
+Variant & Physical information & Model & Params \\
+\midrule
+%v2
+v1 & Loop inputs: SP, PV, feed-forward and cascade signals, own command history & One GRU controller per loop (command = last command + predicted change, the incremental form of a PID controller \cite{astrom1995pid}); the plant predicts the remaining channels & 537,791 \\
+%v5
+v2& Loop inputs: SP and PV & Controllers (GRU encoder and decoder \cite{cho2014gru}) and a GRU plant (encoder--decoder), trained in two stages, the second with scheduled sampling \cite{bengio2015scheduled} & 1,597,011 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+In v1 the controllers and the plant are trained jointly with the MSE over all 79 channels. In v2 the controllers are trained first (70 epochs), then the plant with scheduled sampling \cite{bengio2015scheduled}, in which the share of predicted commands fed to the plant is planned to rise from 0 to 1 over 150 epochs. This lets the plant learn first from the true commands, as in teacher forcing, and then from the controllers' own predictions, which are what it receives at test time. Early stopping on a normal hold-out set (10\%, patience 15) ended the plant stage at epoch 78, when the share had reached about 0.5.
+
+\subsection{Setup}
+All variants use the replication's preprocessing, score (mean absolute error over the 79 channels, smoothed) and threshold rule, and are trained without attack data. v1 was trained for 70 epochs on the replication's three seeds (0, 1 and 2), so each run can be paired with the baselines of the same seed. v2 is much more expensive and was run once, on seed~0, the seed with the best validation F1 for the Bi-GRU baseline (70 epochs for the controllers, then the plant stage until early stopping); it is compared with the baselines of seed~0 in Table~\ref{tab:c}. We later trained v2 once more, on seed~2 and without early stopping, to test whether finishing the schedule would help.
+\subsection{Results}\label{sec:c_results}
+
+\begin{table}[t]
+\centering
+\caption{Contribution C against the baselines of the same seeds (test2--5, eTaPR). Upper block: means over seeds 0, 1 and 2 (F1: mean $\pm$ std). Lower block: seed~0 only. Thresholds were chosen on validation.}
+\label{tab:c}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lcccccc}
+\toprule
+Model & Seeds & Val.\ F1 & TaP & TaR & F1 & Det. \\
+\midrule
+Bi-GRU, no graph & 0--2 & 0.975 & 0.982 & 0.855 & 0.914 $\pm$ 0.012 & 42.0/45 \\
+Bi-GRU+GNN, plant graph & 0--2 & 0.950 & 0.986 & 0.783 & 0.873 $\pm$ 0.004 & 39.0/45 \\
+v1: loop controllers with feed-forward & 0--2 & 0.973 & 0.972 & 0.848 & 0.906 $\pm$ 0.006 & 42.0/45 \\
+\midrule
+Bi-GRU, no graph & 0 & 0.979 & 0.982 & 0.877 & 0.927 & 43/45 \\
+Bi-GRU+GNN, plant graph & 0 & 0.946 & 0.987 & 0.775 & 0.868 & 39/45 \\
+v2: staged controllers and plant & 0 & 0.943 & 0.992 & 0.702 & 0.822 & 37/45 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\paragraph{v1 is the better variant.} It has the higher validation F1 of the two (0.973 on average against 0.943) and the higher test F1 (0.906 against 0.822). It improves on the plant graph on every seed ($+0.036$, $+0.038$ and $+0.025$ F1 for seeds 0, 1 and 2), from 0.873 to 0.906 on average, and detects 42.0 attacks on average against 39.0. Against the model without a graph it is a tie ($-0.022$, $+0.008$ and $-0.010$; mean $-0.008$, within the Bi-GRU's spread of 0.012); on seed~1 it is above the Bi-GRU (0.912 against 0.904). The hypothesis is therefore supported against the plant graph but not against the no-graph baseline. The top-$k$ score of Contribution~A does not help v1: it lowers its F1 to 0.884 $\pm$ 0.012, as it does for the Bi-GRU.
+
+\paragraph{Staged controllers and plant.} v2 reaches 0.822 F1 on seed~0, against 0.927 for the Bi-GRU on that seed ($-0.105$), with a TaP of 0.992 and a TaR of 0.702: almost every alarm is correct, but 8 of the 45 attacks are missed. The plant stage stopped at epoch 78 with the share of predicted commands at about 0.5 of the planned 1.0, so we expected that finishing the schedule would raise recall. It did not. A second run on seed~2 for the full 150 epochs gave F1 0.826 (TaP 0.993, TaR 0.708, 37 of 45 attacks), against 0.911 for the Bi-GRU on that seed, and its hold-out loss had flattened. The low recall is therefore not explained by the early stop. The tables report the early-stopped run. Figure~\ref{fig:c_train} shows the training curves of both variants.
+
+\subsection{Discussion}
+Control-loop information gave its best result in v1, where the controllers see the signals a real controller sees. It stays close to the strongest baseline and above the plant graph, while the staged design (v2) does not. v2 behaves like a very conservative detector: its precision is near perfect, so its model of normal behaviour rarely raises a false alarm, but it also reconstructs some attacks well enough to miss them. The v1 result holds on all three seeds, but v2 was run on single seeds, and the training loss of v1 was still decreasing slowly at epoch 70. v1 and v2 also differ in both the controller inputs and the training scheme, so the comparison does not isolate either factor. Unlike Chahine and Noura \cite{chahine2026features}, who report results with a threshold tuned on the evaluation split and a GRU stage trained on labelled attack windows, our models see no attack data in training and the threshold comes from validation only, so we do not compare numbers with theirs. A fair test of the loop information still needs a control with the same architecture but generic inputs instead of the loops.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_arch_C1.pdf}
+\caption{Contribution C, v1: one GRU controller per loop and a Bi-GRU plant, trained jointly. Like v2, it uses the replication's score and threshold rule (mean absolute error over the 79 channels, low-pass filter, threshold chosen on validation).}
+\label{fig:c_arch}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_arch_C2.pdf}
+\caption{Contribution C, v2: controllers trained first (stage 1), then a GRU encoder--decoder plant with scheduled sampling (stage 2).}
+\label{fig:c_arch2}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_c_training.png}
+\caption{Training curves, logged every 10 epochs (log scale). (a) v1, seed~2. (b) v2 controllers, seed~0. (c) v2 plant, seed~0, stopped early at epoch 78.}
+\label{fig:c_train}
+\end{figure}
+
+
+% =====================================================================
+\section{Overall Comparison}
+Table~\ref{tab:final} places every model side by side. Except for C~v2, every row of ours is a mean over seeds 0, 1 and 2, and every contribution can be paired with the plant-graph model of the same seed. Four changes improve on the plant graph on every seed: the top-$k$ score ($+0.031$ F1 on average), the summed graph ($+0.035$), the difference input ($+0.039$) and the loop controllers of C~v1 ($+0.033$). These gains are several times the plant graph's seed-to-seed spread of 0.004. None of them goes beyond the Bi-GRU without a graph (0.914): the differences to it range from $-0.003$ to $-0.010$, smaller than its own spread of 0.012, so we treat them as ties. The best combination, the summed graph with the top-$k$ score, reaches 0.914 $\pm$ 0.010, exactly level with the Bi-GRU. All our models stay below the paper's best F1 of 0.924 and below its recall (our best TaR is 0.858 against 0.909), while every one of them has a higher precision than the paper's 0.940. Figure~\ref{fig:final} shows the same comparison for F1 and TaR.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_final_comparison.pdf}
+\caption{F1 and TaR of every model on the 45 test attacks (exact values in Table~\ref{tab:final}). Our models show the mean over seeds 0, 1 and 2 with $\pm$1 std; C~v2 is a single run on seed~0, and the paper's values are as reported. The shaded band is the Bi-GRU without a graph (mean $\pm$ std): every contribution moves the plant-graph model into or next to this band, but none goes beyond it.}
+\label{fig:final}
+\end{figure}
+
+\begin{table}[H]
+\caption{All models on the 45 test attacks. Paper rows: as reported (best of several runs). Our rows: means over seeds 0, 1 and 2 (F1: mean $\pm$ std). $^{\dagger}$Single run on seed~0 (Bi-GRU on that seed: F1 0.927).}
+\label{tab:final}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Model & TaP & TaR & F1 & Sens. & Det. \\
+\midrule
+Bi-GRU+GNN (paper)          & 0.940 & 0.909 & 0.924 & 0.752 & 44/45 \\
+GRU+GNN (paper)             & 0.926 & 0.898 & 0.912 & 0.733 & -- \\
+Bi-GRU (paper)              & 0.933 & 0.854 & 0.892 & 0.720 & -- \\
+\midrule
+Bi-GRU, no graph            & 0.982 & 0.855 & 0.914 $\pm$ 0.012 & 0.691 & 42.0/45 \\
+GRU+GNN, plant graph $A$    & 0.982 & 0.786 & 0.873 $\pm$ 0.009 & 0.619 & 39.3/45 \\
+Bi-GRU+GNN, plant graph $A$ & 0.986 & 0.783 & 0.873 $\pm$ 0.004 & 0.617 & 39.0/45 \\
++ Contribution A (top-$k$)  & 0.990 & 0.832 & 0.904 $\pm$ 0.012 & 0.650 & 42.0/45 \\
++ Contribution B, summed $A^{\Sigma}$ & 0.985 & 0.842 & 0.908 $\pm$ 0.003 & 0.694 & 41.0/45 \\
++ Contribution B, difference & 0.972 & 0.858 & 0.911 $\pm$ 0.012 & 0.700 & 42.0/45 \\
++ Contribution C, v1        & 0.972 & 0.848 & 0.906 $\pm$ 0.006 & 0.680 & 42.0/45 \\
++ Contribution C, v2$^{\dagger}$ & 0.992 & 0.702 & 0.822 & 0.528 & 37/45 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+
+% =====================================================================
+\section{Discussion and Limitations}
+\label{sec:discussion}
+\paragraph{What worked.} The top-$k$ score (Contribution A) raised recall for both graph models on every seed and lifted Bi-GRU+GNN from 0.873 to 0.904 F1 on average over three seeds. The summed graph and the difference input (Contribution B) and the loop controllers (Contribution C, v1) recovered, on every seed, the F1 that the plant graph loses against the Bi-GRU without a graph (0.908, 0.911 and 0.906 against 0.873 on average). Control-loop information therefore gave a usable replacement for the P\&ID graph.
+
+\paragraph{What did not work.} No contribution clearly beat the Bi-GRU without a graph. The top-$k$ score lowered the Bi-GRU's F1 from 0.914 to 0.901 on average, because precision fell while recall barely changed. The staged variant (C, v2) reached a TaP of 0.992 but missed 8 of 45 attacks, and training it for the full 150 epochs did not help. Our graph models also stay about 0.05 F1 below the paper's. One possible reason is that the graph layer replaces each channel with a neighbour average before the GRU, which mixes the signal; we did not test this.
+
+\paragraph{Limitations.} We trained on 256\,h of normal data instead of the paper's 352\,h. All models use three seeds except C~v2, which was run once on seed~0 and once more on seed~2. Three seeds are enough to show that the contributions beat the plant graph, but not to rank them against each other or against the Bi-GRU: those differences (0.003 to 0.010 F1) are below the seed-to-seed spread of up to 0.012. The threshold and $k$ are chosen on a validation split that contains only five attacks. The random-graph control for Contribution~B was not run, and v1 and v2 differ in both inputs and training scheme, so Contribution~C does not isolate either. The 150-epoch v2 run took about 4\,h on two T4 GPUs. Everything uses one dataset, HAI~21.03, and our threshold rule differs from the paper's, so absolute numbers are not directly comparable with published ones.
+
+\paragraph{Future work.} The first step is to add the random-graph control for Contribution~B and a generic-input control for Contribution~C, and to use more seeds so the contributions can be ranked. A causal check of the correlation links in $A^{\Sigma}$ \cite{homaei2026causal} could show which added edges are physical. Hand-built physics features \cite{chahine2026features} could be given to the models as extra input, and a distilled student \cite{hinton2015distill} could reduce the cost for edge devices. Finally, the same experiments should be repeated on HAI~22.04 and HAI~23.05.
+
+% =====================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+We replicated GE-BiGRU on HAI~21.03 with three seeds and tested three extensions under the same protocol, with thresholds chosen on validation only. The Bi-GRU baseline matched the paper (F1 0.914 against 0.892), but the graph models fell short (0.873 against 0.924 and 0.912), mainly through lower recall. All three contributions repaired this weakness on every seed: the top-$k$ $z$-score lifted Bi-GRU+GNN to 0.904, the summed graph to 0.908, the difference input to 0.911 and the loop controllers to 0.906. None of them beat the Bi-GRU without a graph, and the summed graph with the top-$k$ score only matched it (0.914). On this dataset, then, the plant graph as the paper builds it costs recall, and adding correlation links, keeping the raw input or using control-loop structure recovers that loss without adding to it. Whether plant knowledge can improve on a plain recurrent model remains open; random-graph and generic-input controls, more seeds and the later HAI releases are the next steps to answer it.
+
+\section*{Code and Data Availability}
+Kaggle notebook: \url{https://www.kaggle.com/code/farahalhayek/data-preprocessing-dai}.
+Data: HAI 21.03 \cite{shin2021hai}, \url{https://github.com/icsdataset/hai}.
+Original code: \url{https://github.com/dongwooky/GE-BiGRU}.
+
+% =====================================================================
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}
