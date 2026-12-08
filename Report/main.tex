@@ -733,7 +733,7 @@ Bi-GRU+GNN, plant graph $A$ & 0.986 & 0.783 & 0.873 $\pm$ 0.004 & 0.617 & 39.0/4
 We replicated GE-BiGRU on HAI~21.03 with three seeds and tested three extensions under the same protocol, with thresholds chosen on validation only. The Bi-GRU baseline matched the paper (F1 0.914 against 0.892), but the graph models fell short (0.873 against 0.924 and 0.912), mainly through lower recall. All three contributions repaired this weakness on every seed: the top-$k$ $z$-score lifted Bi-GRU+GNN to 0.904, the summed graph to 0.908, the difference input to 0.911 and the loop controllers to 0.906. None of them beat the Bi-GRU without a graph, and the summed graph with the top-$k$ score only matched it (0.914). On this dataset, then, the plant graph as the paper builds it costs recall, and adding correlation links, keeping the raw input or using control-loop structure recovers that loss without adding to it. Whether plant knowledge can improve on a plain recurrent model remains open; random-graph and generic-input controls, more seeds and the later HAI releases are the next steps to answer it.
 
 \section*{Code and Data Availability}
-Kaggle notebook: \url{https://www.kaggle.com/code/farahalhayek/data-preprocessing-dai}.
+Code, per-run results and figures: \url{https://github.com/hayooka/ge-bigru-hai2103}. The notebooks were run on Kaggle (2 $\times$ NVIDIA T4); the repository's README explains how to run them elsewhere.
 Data: HAI 21.03 \cite{shin2021hai}, \url{https://github.com/icsdataset/hai}.
 Original code: \url{https://github.com/dongwooky/GE-BiGRU}.
 
